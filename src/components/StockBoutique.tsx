@@ -1,11 +1,13 @@
 import { useEffect, useState, useRef, type FormEvent } from "react";
 
-type Product = {sku:string;name:string;brand:string;price:number;remaining:number;photoUrl:string;youtubeId:string;details:string;usage:string};
+type Product = {sku:string;name:string;brand:string;price:number;normalPrice?:number;remaining:number;photoUrl:string;youtubeId:string;details:string;usage:string};
 const money = (n:number) => new Intl.NumberFormat("fr-CI").format(n)+" F CFA";
 export default function StockBoutique() {
  const [products,setProducts]=useState<Product[]>([]);
  const [whatsapp,setWhatsApp]=useState("");
  const [enabled,setEnabled]=useState(false);
+ const [offer,setOffer]=useState<{expiresAt:number;expired:boolean}|null>(null);
+ const [seconds,setSeconds]=useState(0);
  const [query,setQuery]=useState("");
  const [selection,setSelection]=useState<Record<string,number>>({});
  const [status,setStatus]=useState("Chargement du catalogue…");
@@ -22,10 +24,19 @@ export default function StockBoutique() {
  const [locked,setLocked]=useState(false);
  async function load() {
    try { const res=await fetch("/api/boutique/catalogue"); if(!res.ok) throw new Error();
-     const data=await res.json(); setProducts(data.products); setWhatsApp(data.whatsapp||""); setEnabled(data.checkoutEnabled===true); setStatus("");
+     const data=await res.json(); setProducts(data.products); setWhatsApp(data.whatsapp||""); setEnabled(data.checkoutEnabled===true); setOffer(data.offer??null); setStatus("");
    } catch { setStatus("Le catalogue ne répond pas. Réessayez dans un instant."); }
  }
  useEffect(()=>{void load();},[]);
+ useEffect(()=>{
+   if(!offer||offer.expired)return;
+   function update(){setSeconds(Math.max(0,Math.ceil((offer!.expiresAt-Date.now())/1000)));}
+   update();
+   const tick=window.setInterval(update,1000);
+   const refresh=window.setTimeout(()=>{void load();},Math.max(0,offer.expiresAt-Date.now())+200);
+   return ()=>{window.clearInterval(tick);window.clearTimeout(refresh);};
+ },[offer]);
+ const countdown=[Math.floor(seconds/3600),Math.floor(seconds%3600/60),seconds%60].map(i=>String(i).padStart(2,"0")).join(":");
  const items=products.flatMap(p=>selection[p.sku]>0?[{sku:p.sku,quantity:selection[p.sku],p}]:[]);
  const subtotal=items.reduce((s,item)=>s+item.quantity*item.p.price,0);
  function change(p:Product,delta:number) {
@@ -37,9 +48,9 @@ export default function StockBoutique() {
    const form = new FormData(e.currentTarget);
    try {
      const res=await fetch("/api/boutique/order",{method:"POST",headers:{"Content-Type":"application/json"},
-       body:JSON.stringify({requestKey, name:form.get("name"), phone:form.get("phone"), commune:form.get("commune"),items:items.map(({sku,quantity})=>({sku,quantity}))})});
+       body:JSON.stringify({requestKey, expectedSubtotal:subtotal, name:form.get("name"), phone:form.get("phone"), commune:form.get("commune"),items:items.map(({sku,quantity})=>({sku,quantity}))})});
      const data=await res.json();
-     if(!res.ok){ if(res.status<500) {setLocked(false);setKey("");} throw new Error(data.message||"Commande non confirmée. Réessayez sans modifier le panier."); }
+     if(!res.ok){ if(res.status<500) {setLocked(false);setKey("");} if(data.code==="PRICE_REVIEW_REQUIRED") await load(); throw new Error(data.message||"Commande non confirmée. Réessayez sans modifier le panier."); }
      if(!data.reference) throw new Error("Commande non confirmée. Réessayez sans modifier le panier.");
      setResult({reference:data.reference,subtotal:data.subtotal,summary:items.map(i=>i.quantity+" × "+i.p.name).join("\n")}); setSelection({});
    } catch (err) {setStatus(err instanceof Error ? err.message : "Commande non confirmée. Réessayez.");}
@@ -51,6 +62,7 @@ export default function StockBoutique() {
      <p className="text-sm font-semibold tracking-widest text-pink-200">SKINDIAG BOUTIQUE · ABIDJAN</p>
      <h1 className="mt-3 text-4xl font-bold">Les soins, bien choisis.</h1>
      <p className="mt-3 max-w-lg text-pink-100">Découvrez chaque soin, comparez les formats, et préparez votre commande en quelques clics.</p>
+     {offer && <p className="mt-3 rounded-xl bg-white/10 px-4 py-3 font-semibold">{offer.expired ? "Offre terminée · prix normal" : "Ton prix de lancement expire dans " + countdown}</p>}
      <a href="#panier" className="mt-5 inline-block rounded-full bg-white px-5 py-2 font-semibold text-[#2b1025]">Voir mon panier</a>
    </div></header>
    <div className="mx-auto max-w-6xl space-y-7 px-5 py-6">
@@ -63,7 +75,7 @@ export default function StockBoutique() {
      {shown.map(p=><article key={p.sku} className="overflow-hidden rounded-2xl border border-pink-100 bg-white shadow-sm">
        {p.photoUrl && /^https:\/\/|^\/boutique\//.test(p.photoUrl) && <button type="button" className="block w-full cursor-zoom-in" aria-label={"Agrandir la photo : "+p.name} onClick={()=>setPhoto(p)}><img loading="lazy" className="aspect-square w-full object-contain p-4" src={p.photoUrl} alt={p.name}/></button>}
        <div className="space-y-3 p-5"><p className="text-xs font-semibold uppercase tracking-wider text-[#85154d]">{p.brand}</p>
-         <h2 className="text-xl font-bold">{p.name}</h2><p className="text-lg font-semibold">{money(p.price)}</p>
+         <h2 className="text-xl font-bold">{p.name}</h2><p className="text-lg font-semibold">{money(p.price)}</p>{p.normalPrice && <p>{offer?.expired?"Prix normal":"Après les 24 h : "+money(p.normalPrice)}</p>}
          <details><summary className="cursor-pointer font-semibold">À quoi sert ce soin ?</summary>
            <p className="mt-2">{p.details || "Fiche détaillée à venir."}</p>
            {p.usage && <p className="mt-2"><strong>Utilisation :</strong> {p.usage}</p>}

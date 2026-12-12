@@ -1,17 +1,19 @@
 import {spawn} from "node:child_process";
-import {randomUUID} from "node:crypto";
+import {createHmac,randomUUID} from "node:crypto";
 import assert from "node:assert/strict";
 import pg from "pg";
 const database=process.env.SKINDIAG_CI_DB;
 const u=new URL(database);
 assert.equal(u.hostname,"127.0.0.1");
 assert.equal(u.pathname,"/boutique_ci");
-const env={...process.env,DATABASE_URL:database,DATABASE_SSL:"disable",PORT:"3811",BOUTIQUE_CHECKOUT_ENABLED:"true",BOUTIQUE_WHATSAPP:"2250700000000",ADMIN_SECRET:"test-ci-admin"};
+const fixtureSecret="skindiag-ci-personal-offer-local-only";
+const env={...process.env,BOUTIQUE_PROMO_SECRET:fixtureSecret,DATABASE_URL:database,DATABASE_SSL:"disable",PORT:"3811",BOUTIQUE_CHECKOUT_ENABLED:"true",BOUTIQUE_WHATSAPP:"2250700000000",ADMIN_SECRET:"test-ci-admin"};
 const server=spawn(process.execPath,["dist-server/server.cjs"],{env,stdio:"inherit"});
 const db=new pg.Pool({connectionString:database});
 const base="http://127.0.0.1:3811";
 const get=async p=>await fetch(base+p);
-const post=body=>fetch(base+"/api/boutique/order",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+let browserCookie="";
+const post=(body, cookie=browserCookie)=>fetch(base+"/api/boutique/order",{method:"POST",headers:{"Content-Type":"application/json",Cookie:cookie},body:JSON.stringify(body)});
 try{
  let ready=false;
  for(let i=0;i<50;i++){
@@ -20,12 +22,21 @@ try{
  }
  assert.equal(ready,true,"table/catalogue prêts");
  await db.query("INSERT INTO boutique_stock (sku,name,brand,base_fcfa,remaining,active) VALUES ('test-ci','Produit test','Test',7000,1,true),('brouillon-ci','Brouillon','Test',4000,1,false)");
- const catalog=await (await get("/api/boutique/catalogue")).json();
+ const response=await get("/api/boutique/catalogue");
+ browserCookie=response.headers.get("set-cookie").split(";")[0];
+ const catalog=await response.json();
+ assert.equal(catalog.offer.expired,false);
+ assert.equal(catalog.products[0].normalPrice,13500);
+ const again=await fetch(base+"/api/boutique/catalogue",{headers:{Cookie:browserCookie}});
+ assert.equal((await again.json()).offer.expiresAt,catalog.offer.expiresAt);
+ await new Promise(r=>setTimeout(r,12));
+ const other=await get("/api/boutique/catalogue");
+ assert.notEqual(other.headers.get("set-cookie").split(";")[0],browserCookie);
  assert.deepEqual(catalog.products.map(p=>[p.sku,p.price]),[["test-ci",11000]]);
  assert.equal(catalog.whatsapp,"2250700000000");
  assert.match(await (await get("/boutique")).text(),/id="root"/);
  assert.equal(catalog.checkoutEnabled,true);
- const input={name:"Client CI",phone:"0700000000",commune:"Test",items:[{sku:"test-ci",quantity:1,price:1}],requestKey:randomUUID()};
+ const input={expectedSubtotal:11000,name:"Client CI",phone:"0700000000",commune:"Test",items:[{sku:"test-ci",quantity:1,price:1}],requestKey:randomUUID()};
  const first=await post(input);
  assert.equal(first.status,201);
  const body=await first.json();
@@ -51,6 +62,22 @@ try{
  assert.equal((await update(replacementRef,"confirmed")).status,200);
  assert.equal((await update(replacementRef,"cancelled")).status,409);
  assert.equal((await db.query("SELECT remaining FROM boutique_stock WHERE sku='test-ci'")).rows[0].remaining,0);
+ await db.query("UPDATE boutique_stock SET remaining=1 WHERE sku='test-ci'");
+ const old=String(Date.now()-24*60*60*1000-4000);
+ const signature=createHmac("sha256",fixtureSecret).update("skin-boutique-v1:"+old).digest("hex");
+ const expiredCookie="skindiag_offer="+old+"."+signature;
+ const normalResponse=await fetch(base+"/api/boutique/catalogue",{headers:{Cookie:expiredCookie}});
+ const normal=await normalResponse.json();
+ assert.equal(normal.offer.expired,true);
+ assert.equal(normal.products[0].price,13500);
+ const newKey=randomUUID();
+ const badPrice=await post({...input,requestKey:newKey},expiredCookie);
+ assert.equal(badPrice.status,409);
+ assert.equal((await badPrice.json()).code,"PRICE_REVIEW_REQUIRED");
+ assert.equal((await db.query("SELECT remaining FROM boutique_stock WHERE sku='test-ci'")).rows[0].remaining,1);
+ const normalOrder=await post({...input,requestKey:newKey,expectedSubtotal:13500},expiredCookie);
+ assert.equal(normalOrder.status,201);
+ assert.equal((await normalOrder.json()).subtotal,13500);
  const blocked=spawn(process.execPath,["dist-server/server.cjs"],{env:{...env,PORT:"3812",BOUTIQUE_WHATSAPP:"invalid"},stdio:"inherit"});
  try {
    let response;

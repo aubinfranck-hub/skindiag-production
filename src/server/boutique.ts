@@ -1,6 +1,6 @@
-import type { Express } from "express";
+import type { Express, Request, Response } from "express";
 import type { Pool } from "pg";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import rateLimit from "express-rate-limit";
 
 export async function initBoutique(pool: Pool) {
@@ -24,14 +24,40 @@ export async function initBoutique(pool: Pool) {
 export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: any) {
   const whatsapp = /^2250[157]\d{8}$/.test(process.env.BOUTIQUE_WHATSAPP ?? "") ? process.env.BOUTIQUE_WHATSAPP! : null;
   const enabled = () => process.env.BOUTIQUE_CHECKOUT_ENABLED === "true" && whatsapp !== null;
+  const secret = process.env.BOUTIQUE_PROMO_SECRET ?? "";
+  const offerConfigured = secret.length >= 32;
+  const duration = 24 * 60 * 60 * 1000;
+  const increase = 2500;
+  const offerCookie = "skindiag_offer";
+  const sign = (value: string) => createHmac("sha256", secret).update("skin-boutique-v1:" + value).digest("hex");
+  function readStart(req: Request) {
+    const m = (req.get("cookie") ?? "").match(/(?:^|;\s*)skindiag_offer=(\d{13})\.([0-9a-f]{64})(?:;|$)/);
+    if (!m || Number(m[1]) > Date.now() || !timingSafeEqual(Buffer.from(m[2],"hex"), Buffer.from(sign(m[1]),"hex"))) return null;
+    return Number(m[1]);
+  }
+  function getOfferStart(req: Request, res: Response) {
+    const stored = readStart(req);
+    if (stored !== null) return stored;
+    const stamp = String(Date.now());
+    res.cookie(offerCookie, stamp+"."+sign(stamp), {
+      httpOnly:true, secure:process.env.NODE_ENV === "production", sameSite:"lax", maxAge:365*duration, path:"/api/boutique"
+    });
+    return Number(stamp);
+  }
   const unavailable = (res: any) => res.status(503).json({ message: "La boutique est momentanément indisponible." });
   const clean = (v: unknown, max: number) => typeof v === "string" && v.trim().length <= max ? v.trim() : "";
-  app.get("/api/boutique/catalogue", async (_req, res) => {
+  app.get("/api/boutique/catalogue", async (req, res) => {
     if (!pool) return unavailable(res);
     try {
       const result = await pool.query(`SELECT sku,name,brand,base_fcfa+4000 AS price,remaining,
         photo_url AS "photoUrl", youtube_id AS "youtubeId", details, usage FROM boutique_stock WHERE active ORDER BY brand,name`);
-      res.set("Cache-Control","no-store").json({ products: result.rows, checkoutEnabled: enabled(), whatsapp: enabled() ? whatsapp : null });
+      const expiresAt = offerConfigured && enabled() ? getOfferStart(req,res) + duration : null;
+      const expired = expiresAt !== null && Date.now() >= expiresAt;
+      const products = expiresAt === null ? result.rows : result.rows.map(row=>({...row,
+        normalPrice:row.price+increase,price:row.price+(expired?increase:0)
+      }));
+      res.set("Cache-Control","private, no-store").json({ products, checkoutEnabled: enabled(), whatsapp: enabled() ? whatsapp : null,
+        offer: expiresAt === null ? null : { expiresAt, expired } });
     } catch { return unavailable(res); }
   });
   app.post("/api/boutique/order", rateLimit({ windowMs:60000, limit:8, standardHeaders:true, legacyHeaders:false }), async (req, res) => {
@@ -70,8 +96,18 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
         await client.query("ROLLBACK");
         return res.status(409).json({message:"Le stock a changé. Actualisez le catalogue avant de commander."});
       }
-      const snapshot = stock.rows.map(row=>({sku:row.sku,name:row.name,quantity:lines.get(row.sku)!,unitPrice:row.base_fcfa+4000}));
+      const start = offerConfigured ? readStart(req) : null;
+      if (offerConfigured && start === null) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({code:"PRICE_REVIEW_REQUIRED",message:"Rechargez le prix de votre panier avant de valider."});
+      }
+      const surcharge = start !== null && Date.now() >= start + duration ? increase : 0;
+      const snapshot = stock.rows.map(row=>({sku:row.sku,name:row.name,quantity:lines.get(row.sku)!,unitPrice:row.base_fcfa+4000+surcharge}));
       const subtotal = snapshot.reduce((total,row)=>total+row.quantity*row.unitPrice,0);
+      if (offerConfigured && body.expectedSubtotal !== subtotal) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({code:"PRICE_REVIEW_REQUIRED",message:"Le prix a changé. Vérifiez le nouveau total puis validez à nouveau."});
+      }
       const reference = "SK-"+randomBytes(6).toString("hex").toUpperCase();
       for (const row of snapshot) await client.query("UPDATE boutique_stock SET remaining=remaining-$1 WHERE sku=$2",[row.quantity,row.sku]);
       await client.query("INSERT INTO boutique_requests (reference,request_key,name,phone,commune,lines,products_fcfa) VALUES ($1,$2,$3,$4,$5,$6,$7)",
