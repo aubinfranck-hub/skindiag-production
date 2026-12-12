@@ -62,6 +62,30 @@ const starter: Entry[] = [
     "usage": "Suivre la notice ; introduire progressivement et porter un écran solaire en journée.",
     "youtubeId": "",
     "active": false
+  },
+  {
+    "sku": "arencia-vitamin-c-booster-shot-30",
+    "name": "Vitamin C Booster Shot · 30 ml",
+    "brand": "Arencia",
+    "base": 8000,
+    "remaining": 0,
+    "photoUrl": "https://cdn.shopify.com/s/files/1/0592/7400/2585/files/ENG_VitaminC_Booster_Shot_1.png?v=1762214221&width=650",
+    "youtubeId": "",
+    "details": "Soin visage et contour des yeux pour l’éclat et l’apparence du teint irrégulier.",
+    "usage": "Appliquer une petite quantité sur peau propre et suivre la notice. Éviter le contact avec les yeux.",
+    "active": false
+  },
+  {
+    "sku": "celimax-pore-dark-spot-cream-35",
+    "name": "Pore + Dark Spot Brightening Cream · 35 ml",
+    "brand": "Celimax",
+    "base": 8000,
+    "remaining": 0,
+    "photoUrl": "https://cdn.shopify.com/s/files/1/1021/2612/5365/files/celimax_pore_dark_spot_cream.jpg?v=1795588224&width=700",
+    "youtubeId": "",
+    "details": "Crème hydratante qui cible l’apparence des taches et du teint irrégulier. Ce n’est pas le sérum Celimax 30 ml.",
+    "usage": "Appliquer en fin de routine. Le matin, terminer avec un écran solaire.",
+    "active": false
   }
 ];
 const empty:Entry={sku:"",name:"",brand:"",base:7000,remaining:0,photoUrl:"",youtubeId:"",details:"",usage:"",active:false};
