@@ -15,8 +15,9 @@ export async function initBoutique(pool: Pool) {
     CREATE TABLE IF NOT EXISTS boutique_requests (
       reference text PRIMARY KEY, request_key uuid NOT NULL UNIQUE,
       name text NOT NULL, phone text NOT NULL, commune text NOT NULL,
-      lines jsonb NOT NULL, products_fcfa integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+      lines jsonb NOT NULL, products_fcfa integer NOT NULL, status text NOT NULL DEFAULT 'received', created_at timestamptz NOT NULL DEFAULT now()
     );
+    ALTER TABLE boutique_requests ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'received';
   `);
 }
 
@@ -79,8 +80,38 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
   app.get("/api/admin/boutique/orders", requireAdmin, async (_req, res) => {
     if (!pool) return unavailable(res);
     try {
-      const { rows } = await pool.query("SELECT reference,name,phone,commune,lines,products_fcfa,created_at FROM boutique_requests ORDER BY created_at DESC LIMIT 100");
+      const { rows } = await pool.query("SELECT reference,name,phone,commune,lines,products_fcfa,status,created_at FROM boutique_requests ORDER BY created_at DESC LIMIT 100");
       return res.set("Cache-Control","no-store").json({orders:rows});
+    } catch { return unavailable(res); }
+  });
+
+  app.get("/api/admin/boutique/stock", requireAdmin, async (_req,res) => {
+    if (!pool) return unavailable(res);
+    try { const {rows}=await pool.query(`SELECT sku,name,brand,base_fcfa AS "base",remaining,photo_url AS "photoUrl",youtube_id AS "youtubeId",details,usage,active FROM boutique_stock ORDER BY brand,name`);
+      return res.set("Cache-Control","no-store").json({products:rows});
+    } catch {return unavailable(res);}
+  });
+  app.put("/api/admin/boutique/stock/:sku", requireAdmin, async (req,res) => {
+    if (!pool) return unavailable(res);
+    const sku=clean(req.params.sku,64), body=req.body??{};
+    const name=clean(body.name,140), brand=clean(body.brand,60), details=clean(body.details,1500), usage=clean(body.usage,800);
+    const photo=clean(body.photoUrl,600), video=clean(body.youtubeId,11);
+    const base=body.base, count=body.remaining, active=body.active===true;
+    const expected=body.expectedRemaining;
+    if (!/^[a-z0-9-]+$/.test(sku)||!name||!brand||![4000,7000,8000].includes(base)||!Number.isInteger(count)||count<0||count>10000||
+         (expected!==null && (!Number.isInteger(expected)||expected<0)) || (photo && !/^https:\/\/[^\s]+$|^\/boutique\/[a-zA-Z0-9/_\-.]+$/.test(photo)) ||
+         (video && !/^[\w-]{11}$/.test(video)) || (active && (!details || !photo))) {
+      return res.status(400).json({message:"Vérifiez les champs. Une photo et une description sont requises pour publier."});
+    }
+    try {
+      const values=[sku,name,brand,base,count,photo,video,details,usage,active];
+      const saved=expected===null
+        ? await pool.query(`INSERT INTO boutique_stock (sku,name,brand,base_fcfa,remaining,photo_url,youtube_id,details,usage,active)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (sku) DO NOTHING`,values)
+        : await pool.query(`UPDATE boutique_stock SET name=$2,brand=$3,base_fcfa=$4,remaining=$5,photo_url=$6,youtube_id=$7,
+          details=$8,usage=$9,active=$10 WHERE sku=$1 AND remaining=$11`,[...values,expected]);
+      if (!saved.rowCount) return res.status(409).json({message:"Le stock a changé. Rechargez la fiche avant de l’enregistrer."});
+      return res.json({ok:true});
     } catch { return unavailable(res); }
   });
 }
