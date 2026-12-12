@@ -28,6 +28,8 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
   const offerConfigured = secret.length >= 32;
   const duration = 24 * 60 * 60 * 1000;
   const increase = 2500;
+  const activationDelay = 30000;
+  const isOfferActive = (start:number,now=Date.now()) => now>=start+activationDelay && now<start+duration;
   const offerCookie = "skindiag_offer";
   const sign = (value: string) => createHmac("sha256", secret).update("skin-boutique-v1:" + value).digest("hex");
   function readStart(req: Request) {
@@ -51,13 +53,11 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
     try {
       const result = await pool.query(`SELECT sku,name,brand,base_fcfa+4000 AS price,remaining,
         photo_url AS "photoUrl", youtube_id AS "youtubeId", details, usage FROM boutique_stock WHERE active ORDER BY brand,name`);
-      const expiresAt = offerConfigured && enabled() ? getOfferStart(req,res) + duration : null;
-      const expired = expiresAt !== null && Date.now() >= expiresAt;
-      const products = expiresAt === null ? result.rows : result.rows.map(row=>({...row,
-        normalPrice:row.price+increase,price:row.price+(expired?increase:0)
-      }));
-      res.set("Cache-Control","private, no-store").json({ products, checkoutEnabled: enabled(), whatsapp: enabled() ? whatsapp : null,
-        offer: expiresAt === null ? null : { expiresAt, expired } });
+      const start = offerConfigured && enabled() ? getOfferStart(req,res) : null;
+      const now = Date.now();
+      const offer = start === null ? null : {startsAt:start+activationDelay,expiresAt:start+duration,active:isOfferActive(start,now),expired:now>=start+duration,serverNow:now};
+      const products = offer === null ? result.rows : result.rows.map(row=>({...row,price:row.price+(offer.active?0:increase)}));
+      res.set("Cache-Control","private, no-store").json({ products, checkoutEnabled: enabled(), whatsapp: enabled() ? whatsapp : null, offer });
     } catch { return unavailable(res); }
   });
   app.post("/api/boutique/order", rateLimit({ windowMs:60000, limit:8, standardHeaders:true, legacyHeaders:false }), async (req, res) => {
@@ -101,7 +101,7 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
         await client.query("ROLLBACK");
         return res.status(409).json({code:"PRICE_REVIEW_REQUIRED",message:"Rechargez le prix de votre panier avant de valider."});
       }
-      const surcharge = start !== null && Date.now() >= start + duration ? increase : 0;
+      const surcharge = start !== null && !isOfferActive(start) ? increase : 0;
       const snapshot = stock.rows.map(row=>({sku:row.sku,name:row.name,quantity:lines.get(row.sku)!,unitPrice:row.base_fcfa+4000+surcharge}));
       const subtotal = snapshot.reduce((total,row)=>total+row.quantity*row.unitPrice,0);
       if (offerConfigured && body.expectedSubtotal !== subtotal) {

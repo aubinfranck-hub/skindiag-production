@@ -1,12 +1,12 @@
 import { useEffect, useState, useRef, type FormEvent } from "react";
 
-type Product = {sku:string;name:string;brand:string;price:number;normalPrice?:number;remaining:number;photoUrl:string;youtubeId:string;details:string;usage:string};
+type Product = {sku:string;name:string;brand:string;price:number;remaining:number;photoUrl:string;youtubeId:string;details:string;usage:string};
 const money = (n:number) => new Intl.NumberFormat("fr-CI").format(n)+" F CFA";
 export default function StockBoutique() {
  const [products,setProducts]=useState<Product[]>([]);
  const [whatsapp,setWhatsApp]=useState("");
  const [enabled,setEnabled]=useState(false);
- const [offer,setOffer]=useState<{expiresAt:number;expired:boolean}|null>(null);
+ const [offer,setOffer]=useState<{startsAt:number;expiresAt:number;active:boolean;expired:boolean;serverNow:number}|null>(null);
  const [seconds,setSeconds]=useState(0);
  const [welcome,setWelcome]=useState(false);
  const welcomed=useRef(false);
@@ -32,23 +32,24 @@ export default function StockBoutique() {
  useEffect(()=>{void load();},[]);
  useEffect(()=>{
    if(!offer||offer.expired)return;
-   function update(){setSeconds(Math.max(0,Math.ceil((offer!.expiresAt-Date.now())/1000)));}
-   update();
-   const tick=window.setInterval(update,1000);
-   const refresh=window.setTimeout(()=>{void load();},Math.max(0,offer.expiresAt-Date.now())+200);
-   return ()=>{window.clearInterval(tick);window.clearTimeout(refresh);};
+   const nextAt=offer.active?offer.expiresAt:offer.startsAt;
+   const refresh=window.setTimeout(()=>{void load();},Math.max(0,nextAt-offer.serverNow)+100);
+   return ()=>window.clearTimeout(refresh);
  },[offer]);
  useEffect(()=>{
-   if(!offer||offer.expired){setWelcome(false);return;}
+   if(!offer?.active||offer.expired){setWelcome(false);return;}
    const id=String(offer.expiresAt), key="skindiag-boutique-welcome-v1";
-   const notification=window.setTimeout(()=>{
-     if(welcomed.current||Date.now()>=offer.expiresAt)return;
-     try{if(localStorage.getItem(key)===id)return;localStorage.setItem(key,id);}catch{}
-     welcomed.current=true;
-     setWelcome(true);
-   },30000);
-   return ()=>window.clearTimeout(notification);
- },[offer?.expiresAt,offer?.expired]);
+   if(welcomed.current)return;
+   try{if(localStorage.getItem(key)===id)return;localStorage.setItem(key,id);}catch{}
+   welcomed.current=true;
+   const now=Date.now();
+   const update=()=>setSeconds(Math.max(0,Math.ceil((offer.expiresAt-offer.serverNow-(Date.now()-now))/1000)));
+   update();
+   setWelcome(true);
+   const tick=window.setInterval(update,1000);
+   const hide=window.setTimeout(()=>{setWelcome(false);window.clearInterval(tick);},6000);
+   return ()=>{window.clearInterval(tick);window.clearTimeout(hide);};
+ },[offer?.expiresAt,offer?.active,offer?.expired]);
  const countdown=[Math.floor(seconds/3600),Math.floor(seconds%3600/60),seconds%60].map(i=>String(i).padStart(2,"0")).join(":");
  const items=products.flatMap(p=>selection[p.sku]>0?[{sku:p.sku,quantity:selection[p.sku],p}]:[]);
  const subtotal=items.reduce((s,item)=>s+item.quantity*item.p.price,0);
@@ -75,10 +76,6 @@ export default function StockBoutique() {
      <p className="text-sm font-semibold tracking-widest text-pink-200">SKINDIAG BOUTIQUE · ABIDJAN</p>
      <h1 className="mt-3 text-4xl font-bold">Les soins, bien choisis.</h1>
      <p className="mt-3 max-w-lg text-pink-100">Découvrez chaque soin, comparez les formats, et préparez votre commande en quelques clics.</p>
-     {offer && <div className="mt-3 rounded-xl bg-white/10 px-4 py-3">
-       <p role="status" className="font-bold">{offer.expired ? "Ton offre de 24 h est terminée : retour au prix normal." : "−2 500 F CFA par produit pendant 24 h"}</p>
-       {!offer.expired && <p>Temps restant pour valider : <strong>{countdown}</strong></p>}
-     </div>}
      <a href="#panier" className="mt-5 inline-block rounded-full bg-white px-5 py-2 font-semibold text-[#2b1025]">Voir mon panier</a>
    </div></header>
    <div className="mx-auto max-w-6xl space-y-7 px-5 py-6">
@@ -91,7 +88,7 @@ export default function StockBoutique() {
      {shown.map(p=><article key={p.sku} className="overflow-hidden rounded-2xl border border-pink-100 bg-white shadow-sm">
        {p.photoUrl && /^https:\/\/|^\/boutique\//.test(p.photoUrl) && <button type="button" className="block w-full cursor-zoom-in" aria-label={"Agrandir la photo : "+p.name} onClick={()=>setPhoto(p)}><img loading="lazy" className="aspect-square w-full object-contain p-4" src={p.photoUrl} alt={p.name}/></button>}
        <div className="space-y-3 p-5"><p className="text-xs font-semibold uppercase tracking-wider text-[#85154d]">{p.brand}</p>
-         <h2 className="text-xl font-bold">{p.name}</h2><p className="text-lg font-semibold">{money(p.price)}</p>{p.normalPrice && <p>{offer?.expired?"Prix normal":"−2 500 F maintenant · Prix après 24 h : "+money(p.normalPrice)}</p>}
+         <h2 className="text-xl font-bold">{p.name}</h2><p className="text-lg font-semibold">{money(p.price)}</p>
          <details><summary className="cursor-pointer font-semibold">À quoi sert ce soin ?</summary>
            <p className="mt-2">{p.details || "Fiche détaillée à venir."}</p>
            {p.usage && <p className="mt-2"><strong>Utilisation :</strong> {p.usage}</p>}
@@ -130,7 +127,7 @@ export default function StockBoutique() {
    </div>
    {welcome && <aside aria-label="Remise de bienvenue" className="fixed bottom-4 right-3 z-30 w-[calc(100%-1.5rem)] max-w-sm rounded-2xl border-2 border-pink-300 bg-[#2b1025] p-5 text-white shadow-xl">
      <button aria-label="Fermer la notification" type="button" className="absolute right-3 top-2 rounded-full px-3 py-1" onClick={()=>setWelcome(false)}>✕</button>
-     <div role="status"><strong className="text-xl">Félicitations !</strong><p className="pr-3">Vous avez droit à <strong>2 500 F CFA de remise par produit</strong> pendant 24 h.</p></div>
+     <div role="status"><strong className="text-xl">Félicitations !</strong><p className="pr-3">Vous avez droit à <strong>2 500 F CFA de remise par produit</strong>.</p><p>Temps restant pour valider : <strong>{countdown}</strong></p></div>
      <a href="#panier" onClick={()=>setWelcome(false)} className="mt-3 inline-block rounded-full bg-white px-4 py-2 font-semibold text-[#2b1025]">Voir mon panier</a>
    </aside>}
  </main>;
