@@ -62,7 +62,10 @@ export default function StockBoutique() {
      <p className="text-sm font-semibold tracking-widest text-pink-200">SKINDIAG BOUTIQUE · ABIDJAN</p>
      <h1 className="mt-3 text-4xl font-bold">Les soins, bien choisis.</h1>
      <p className="mt-3 max-w-lg text-pink-100">Découvrez chaque soin, comparez les formats, et préparez votre commande en quelques clics.</p>
-     {offer && <p className="mt-3 rounded-xl bg-white/10 px-4 py-3 font-semibold">{offer.expired ? "Offre terminée · prix normal" : "Ton prix de lancement expire dans " + countdown}</p>}
+     {offer && <div className="mt-3 rounded-xl bg-white/10 px-4 py-3">
+       <p role="status" className="font-bold">{offer.expired ? "Ton offre de 24 h est terminée : retour au prix normal." : "−2 500 F CFA par produit pendant 24 h"}</p>
+       {!offer.expired && <p>Temps restant pour valider : <strong>{countdown}</strong></p>}
+     </div>}
      <a href="#panier" className="mt-5 inline-block rounded-full bg-white px-5 py-2 font-semibold text-[#2b1025]">Voir mon panier</a>
    </div></header>
    <div className="mx-auto max-w-6xl space-y-7 px-5 py-6">
@@ -75,7 +78,7 @@ export default function StockBoutique() {
      {shown.map(p=><article key={p.sku} className="overflow-hidden rounded-2xl border border-pink-100 bg-white shadow-sm">
        {p.photoUrl && /^https:\/\/|^\/boutique\//.test(p.photoUrl) && <button type="button" className="block w-full cursor-zoom-in" aria-label={"Agrandir la photo : "+p.name} onClick={()=>setPhoto(p)}><img loading="lazy" className="aspect-square w-full object-contain p-4" src={p.photoUrl} alt={p.name}/></button>}
        <div className="space-y-3 p-5"><p className="text-xs font-semibold uppercase tracking-wider text-[#85154d]">{p.brand}</p>
-         <h2 className="text-xl font-bold">{p.name}</h2><p className="text-lg font-semibold">{money(p.price)}</p>{p.normalPrice && <p>{offer?.expired?"Prix normal":"Après les 24 h : "+money(p.normalPrice)}</p>}
+         <h2 className="text-xl font-bold">{p.name}</h2><p className="text-lg font-semibold">{money(p.price)}</p>{p.normalPrice && <p>{offer?.expired?"Prix normal":"−2 500 F maintenant · Prix après 24 h : "+money(p.normalPrice)}</p>}
          <details><summary className="cursor-pointer font-semibold">À quoi sert ce soin ?</summary>
            <p className="mt-2">{p.details || "Fiche détaillée à venir."}</p>
            {p.usage && <p className="mt-2"><strong>Utilisation :</strong> {p.usage}</p>}
