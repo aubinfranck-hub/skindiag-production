@@ -2,6 +2,68 @@ import { useEffect, useState, type FormEvent } from "react";
 
 type Entry={sku:string;name:string;brand:string;base:number;remaining:number;photoUrl:string;youtubeId:string;details:string;usage:string;active:boolean};
 type Order={reference:string;name:string;phone:string;commune:string;products_fcfa:number;lines:{name:string;quantity:number}[]};
+const starter: Entry[] = [
+  {
+    "sku": "anua-niacinamide-txa-30",
+    "name": "Niacinamide 10 + TXA 4 · 30 ml",
+    "brand": "Anua",
+    "base": 7000,
+    "remaining": 0,
+    "photoUrl": "https://anua.com/cdn/shop/files/anua-global-ampoule-serum-niacinamide-10-txa-4-serum-for-brightening-and-dark-spots-1239193722.jpg?v=1779177130&width=800",
+    "details": "Sérum visage ciblant l’apparence des taches et le manque d’uniformité du teint.",
+    "usage": "Commencer par une petite quantité sur la zone ciblée ; porter un écran solaire en journée.",
+    "youtubeId": "",
+    "active": false
+  },
+  {
+    "sku": "celimax-pore-dark-spot-serum-30",
+    "name": "Pore + Dark Spot Brightening Serum · 30 ml",
+    "brand": "Celimax",
+    "base": 7000,
+    "remaining": 0,
+    "photoUrl": "https://celimax.us/cdn/shop/files/celimax-30ml-pore-dark-spot-brightening-serum-36839376978070.jpg?v=1726495736&width=828",
+    "details": "Sérum pour l’apparence des taches et le teint irrégulier.",
+    "usage": "Appliquer selon les indications du flacon.",
+    "youtubeId": "",
+    "active": false
+  },
+  {
+    "sku": "medicube-glutathione-glow-30",
+    "name": "AGE-R Glutathione Glow Serum · 30 g",
+    "brand": "Medicube",
+    "base": 7000,
+    "remaining": 0,
+    "photoUrl": "https://medicube.us/cdn/shop/files/20241029_ME_megawari_96222_copy.jpg?v=1766995900&width=500",
+    "details": "Sérum visage pour l’éclat et l’apparence d’un teint plus uniforme.",
+    "usage": "Appliquer selon les indications du flacon.",
+    "youtubeId": "",
+    "active": false
+  },
+  {
+    "sku": "medicube-collagen-jelly-110",
+    "name": "Collagen Jelly Cream · 110 ml",
+    "brand": "Medicube",
+    "base": 8000,
+    "remaining": 0,
+    "photoUrl": "",
+    "details": "Crème-gel hydratante pour un fini lumineux.",
+    "usage": "Appliquer selon les indications du pot.",
+    "youtubeId": "",
+    "active": false
+  },
+  {
+    "sku": "celimax-retinal-shot-15",
+    "name": "The Vita A Retinal Shot Tightening Booster · 15 ml",
+    "brand": "Celimax",
+    "base": 8000,
+    "remaining": 0,
+    "photoUrl": "https://celimax.com/cdn/shop/files/celimax_retinal_shot_booster.jpg?v=1795588251&width=500",
+    "details": "Soin au rétinal pour l’apparence de la texture irrégulière et des ridules.",
+    "usage": "Suivre la notice ; introduire progressivement et porter un écran solaire en journée.",
+    "youtubeId": "",
+    "active": false
+  }
+];
 const empty:Entry={sku:"",name:"",brand:"",base:7000,remaining:0,photoUrl:"",youtubeId:"",details:"",usage:"",active:false};
 export default function BoutiqueAdmin({token}:{token:string}) {
  const [rows,setRows]=useState<Entry[]>([]),[orders,setOrders]=useState<Order[]>([]),[entry,setEntry]=useState(empty),[status,setStatus]=useState("");
@@ -29,6 +91,11 @@ export default function BoutiqueAdmin({token}:{token:string}) {
    <label className="block">Modifier un produit <select value={expected===null?"":entry.sku} onChange={e=>{
       const row=rows.find(r=>r.sku===e.target.value);setEntry(row??empty);setExpected(row?.remaining??null);setStatus("");
    }}><option value="">Nouveau produit</option>{rows.map(r=><option key={r.sku} value={r.sku}>{r.name} ({r.remaining})</option>)}</select></label>
+   <label className="block">Préremplir depuis le catalogue de départ <select aria-label="Préremplir une fiche de départ" value="" disabled={busy} onChange={e=>{
+      const row=starter.find(p=>p.sku===e.target.value); if(!row)return;
+      const existing=rows.find(p=>p.sku===row.sku);
+      setEntry(existing??row);setExpected(existing?.remaining??null);setStatus("Renseignez la quantité comptée avant publication.");
+   }}><option value="">Choisir une fiche à compléter</option>{starter.map(row=><option key={row.sku} value={row.sku}>{row.name}</option>)}</select></label>
    <form onSubmit={save} className="grid gap-2 sm:grid-cols-2">
     {fields.map(([k,title])=><label key={k} className="grid gap-1">{title}
       <input className="rounded-lg border px-2 py-1" value={entry[k]} onChange={e=>change(k,e.target.value)} required={["sku","name","brand"].includes(k)} readOnly={k==="sku"&&expected!==null}/>
