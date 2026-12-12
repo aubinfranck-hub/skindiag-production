@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useRef, type FormEvent } from "react";
 
 type Product = {sku:string;name:string;brand:string;price:number;remaining:number;photoUrl:string;youtubeId:string;details:string;usage:string};
 const money = (n:number) => new Intl.NumberFormat("fr-CI").format(n)+" F CFA";
@@ -13,6 +13,12 @@ export default function StockBoutique() {
  const [pending,setPending]=useState(false);
  const [key,setKey]=useState("");
  const [video,setVideo]=useState("");
+ const [photo,setPhoto]=useState<Product|null>(null);
+ const photoDialog=useRef<HTMLDialogElement>(null);
+ useEffect(()=>{
+   const dialog=photoDialog.current;
+   if (photo && dialog && !dialog.open) dialog.showModal();
+ },[photo]);
  const [locked,setLocked]=useState(false);
  async function load() {
    try { const res=await fetch("/api/boutique/catalogue"); if(!res.ok) throw new Error();
@@ -55,7 +61,7 @@ export default function StockBoutique() {
      {!status && !shown.length && <p>Aucun produit affiché pour le moment.</p>}
      <section aria-label="Produits" className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
      {shown.map(p=><article key={p.sku} className="overflow-hidden rounded-2xl border border-pink-100 bg-white shadow-sm">
-       {p.photoUrl && /^https:\/\/|^\/boutique\//.test(p.photoUrl) && <img loading="lazy" className="aspect-square w-full object-contain p-4" src={p.photoUrl} alt={p.name}/>}
+       {p.photoUrl && /^https:\/\/|^\/boutique\//.test(p.photoUrl) && <button type="button" className="block w-full cursor-zoom-in" aria-label={"Agrandir la photo : "+p.name} onClick={()=>setPhoto(p)}><img loading="lazy" className="aspect-square w-full object-contain p-4" src={p.photoUrl} alt={p.name}/></button>}
        <div className="space-y-3 p-5"><p className="text-xs font-semibold uppercase tracking-wider text-[#85154d]">{p.brand}</p>
          <h2 className="text-xl font-bold">{p.name}</h2><p className="text-lg font-semibold">{money(p.price)}</p>
          <details><summary className="cursor-pointer font-semibold">À quoi sert ce soin ?</summary>
@@ -73,12 +79,18 @@ export default function StockBoutique() {
          </button>
        </div></article>)}
      </section>
+     <dialog ref={photoDialog} aria-label={photo ? "Photo : "+photo.name : "Photo du produit"} onClose={()=>setPhoto(null)}
+       className="m-auto w-[92vw] max-w-3xl rounded-2xl bg-white p-4 text-[#291822] backdrop:bg-black/70">
+       <form method="dialog" className="flex justify-end"><button autoFocus className="rounded-lg px-3 py-2 font-semibold">Fermer</button></form>
+       {photo && <figure><img className="mx-auto max-h-[70vh] w-full object-contain" src={photo.photoUrl} alt={photo.name}/><figcaption className="mt-2 text-center">{photo.name}</figcaption></figure>}
+     </dialog>
      <section id="panier" className="space-y-4 rounded-2xl border border-pink-100 bg-white p-5">
        <h2 className="text-2xl font-bold">Mon panier</h2>
+       {!enabled && !result && <p>Les commandes ne sont pas ouvertes pour le moment.</p>}
        {result ? <div role="status" className="space-y-3">
-         <p><strong>Commande enregistrée : {result.reference}</strong></p><p>Produits : {money(result.subtotal)}. Livraison et règlement à confirmer.</p>
+         <p><strong>Réservation enregistrée : {result.reference}</strong></p><p>Le vendeur n’a pas encore reçu ton message. Ouvre WhatsApp puis appuie sur <strong>Envoyer</strong> pour lui transmettre la commande.</p><p>Produits : {money(result.subtotal)}. Livraison et règlement à confirmer avec le vendeur.</p>
          {whatsapp && <a className="inline-block rounded-xl bg-green-800 px-4 py-3 font-semibold text-white" target="_blank" rel="noopener noreferrer"
-           href={"https://wa.me/"+whatsapp+"?text="+encodeURIComponent("Bonjour SkinDiag Boutique, j’ai passé la commande "+result.reference+" :\n"+result.summary+"\nTotal produits : "+money(result.subtotal)+". Pouvez-vous confirmer la livraison ?")}>Envoyer le récapitulatif sur WhatsApp</a>}
+           href={"https://wa.me/"+whatsapp+"?text="+encodeURIComponent("Bonjour SkinDiag Boutique, j’ai passé la commande "+result.reference+" :\n"+result.summary+"\nTotal produits : "+money(result.subtotal)+". Pouvez-vous confirmer la livraison ?")}>Ouvrir WhatsApp avec ma commande</a>}
        </div> : items.length ? <>
          <ul className="space-y-2">{items.map(({sku,p,quantity})=><li key={sku} className="flex flex-wrap justify-between gap-2"><span>{p.name} × {quantity}</span><button disabled={locked} onClick={()=>change(p,-1)} className="underline">Retirer une unité</button></li>)}</ul>
          <p><strong>Produits : {money(subtotal)}</strong> · Livraison à confirmer.</p>

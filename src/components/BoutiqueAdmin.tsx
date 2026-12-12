@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 
 type Entry={sku:string;name:string;brand:string;base:number;remaining:number;photoUrl:string;youtubeId:string;details:string;usage:string;active:boolean};
-type Order={reference:string;name:string;phone:string;commune:string;products_fcfa:number;lines:{name:string;quantity:number}[]};
+type Order={status:"received"|"confirmed"|"cancelled";reference:string;name:string;phone:string;commune:string;products_fcfa:number;lines:{name:string;quantity:number}[]};
 const starter: Entry[] = [
   {
     "sku": "anua-niacinamide-txa-30",
@@ -85,6 +85,20 @@ export default function BoutiqueAdmin({token}:{token:string}) {
    }catch(err){setStatus(err instanceof Error?err.message:"Enregistrement impossible.");}
    finally{setBusy(false);}
  }
+ const [orderBusy,setOrderBusy]=useState(false),[orderStatus,setOrderStatus]=useState("");
+ async function resolveOrder(order:Order,next:"confirmed"|"cancelled") {
+   if(orderBusy) return;
+   if(!window.confirm(next==="cancelled" ? "Annuler cette réservation et remettre les articles en stock ?" : "As-tu reçu la commande sur WhatsApp avec cette référence ?")) return;
+   setOrderBusy(true);setOrderStatus("");
+   try{
+     const response=await fetch("/api/admin/boutique/orders/"+encodeURIComponent(order.reference)+"/status",{method:"PATCH",headers,body:JSON.stringify({status:next})});
+     const data=await response.json();
+     if(!response.ok) throw new Error(data.message||"Action impossible.");
+     setOrderStatus(next==="cancelled"?"Réservation annulée, stock rétabli.":"Réception WhatsApp confirmée.");
+     await load();
+   }catch(err){setOrderStatus(err instanceof Error?err.message:"Action impossible.");}
+   finally{setOrderBusy(false);}
+ }
  const fields=[["sku","Identifiant de stock"],["name","Nom exact et format"],["brand","Marque"],["photoUrl","URL de la photo"],["youtubeId","Identifiant YouTube (11 caractères)"],["details","Ce que fait le soin"],["usage","Mode d’utilisation"]] as const;
  return <section className="space-y-4 rounded-2xl border border-pink-100 bg-white p-4">
    <h3 className="text-xl font-bold">SkinDiag Boutique · Stock et commandes</h3>
@@ -106,11 +120,17 @@ export default function BoutiqueAdmin({token}:{token:string}) {
     <button disabled={busy} className="rounded-lg bg-[#85154d] px-3 py-2 text-white">Enregistrer le produit</button>
    </form>
    <p role="status">{status}</p>
-   <h4 className="font-semibold">Commandes reçues ({orders.length})</h4>
+   <h4 className="font-semibold">Commandes et réservations ({orders.length})</h4>
+   <p role="status">{orderStatus}</p>
    <button type="button" onClick={()=>void load()} className="underline">Actualiser</button>
    <ul className="space-y-2">{orders.map(o=><li key={o.reference} className="rounded-lg border p-2">
      <strong>{o.reference} · {o.products_fcfa.toLocaleString("fr-CI")} F CFA</strong>
      <p>{o.name} · {o.phone} · {o.commune}</p><p>{o.lines.map(i=>i.quantity+" × "+i.name).join(", ")}</p>
+     <p>{o.status==="confirmed"?"Reçue sur WhatsApp":o.status==="cancelled"?"Annulée, stock rétabli":"Réservation en attente de confirmation WhatsApp"}</p>
+     {o.status==="received" && <div className="flex flex-wrap gap-4 py-2">
+       <button type="button" disabled={orderBusy} className="underline" onClick={()=>void resolveOrder(o,"confirmed")}>Confirmer la réception WhatsApp</button>
+       <button type="button" disabled={orderBusy} className="underline" onClick={()=>void resolveOrder(o,"cancelled")}>Annuler et rétablir le stock</button>
+     </div>}
    </li>)}</ul>
  </section>;
 }

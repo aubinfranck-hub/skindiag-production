@@ -22,7 +22,8 @@ export async function initBoutique(pool: Pool) {
 }
 
 export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: any) {
-  const enabled = () => process.env.BOUTIQUE_CHECKOUT_ENABLED === "true";
+  const whatsapp = /^2250[157]\d{8}$/.test(process.env.BOUTIQUE_WHATSAPP ?? "") ? process.env.BOUTIQUE_WHATSAPP! : null;
+  const enabled = () => process.env.BOUTIQUE_CHECKOUT_ENABLED === "true" && whatsapp !== null;
   const unavailable = (res: any) => res.status(503).json({ message: "La boutique est momentanément indisponible." });
   const clean = (v: unknown, max: number) => typeof v === "string" && v.trim().length <= max ? v.trim() : "";
   app.get("/api/boutique/catalogue", async (_req, res) => {
@@ -30,7 +31,7 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
     try {
       const result = await pool.query(`SELECT sku,name,brand,base_fcfa+4000 AS price,remaining,
         photo_url AS "photoUrl", youtube_id AS "youtubeId", details, usage FROM boutique_stock WHERE active ORDER BY brand,name`);
-      res.set("Cache-Control","no-store").json({ products: result.rows, checkoutEnabled: enabled(), whatsapp: /^225[0157][0-9]{9}$/.test(process.env.BOUTIQUE_WHATSAPP ?? '') ? process.env.BOUTIQUE_WHATSAPP : null });
+      res.set("Cache-Control","no-store").json({ products: result.rows, checkoutEnabled: enabled(), whatsapp: enabled() ? whatsapp : null });
     } catch { return unavailable(res); }
   });
   app.post("/api/boutique/order", rateLimit({ windowMs:60000, limit:8, standardHeaders:true, legacyHeaders:false }), async (req, res) => {
@@ -56,9 +57,12 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",[key]);
-      const existing = await client.query("SELECT reference,products_fcfa FROM boutique_requests WHERE request_key=$1",[key]);
+      const existing = await client.query("SELECT reference,products_fcfa,status FROM boutique_requests WHERE request_key=$1",[key]);
       if (existing.rows[0]) {
         await client.query("COMMIT");
+        if (existing.rows[0].status === "cancelled") {
+          return res.status(409).json({message:"Cette réservation a été annulée. Actualisez le catalogue pour recommander."});
+        }
         return res.json({ reference: existing.rows[0].reference, subtotal: existing.rows[0].products_fcfa });
       }
       const stock = await client.query("SELECT sku,name,base_fcfa,remaining FROM boutique_stock WHERE active AND sku=ANY($1::text[]) ORDER BY sku FOR UPDATE",[[...lines.keys()]]);
@@ -83,6 +87,39 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
       const { rows } = await pool.query("SELECT reference,name,phone,commune,lines,products_fcfa,status,created_at FROM boutique_requests ORDER BY created_at DESC LIMIT 100");
       return res.set("Cache-Control","no-store").json({orders:rows});
     } catch { return unavailable(res); }
+  });
+
+  app.patch("/api/admin/boutique/orders/:reference/status", requireAdmin, async (req, res) => {
+    if (!pool) return unavailable(res);
+    const reference = clean(req.params.reference, 15), status = req.body?.status;
+    if (!/^SK-[0-9A-F]{12}$/.test(reference) || !["confirmed","cancelled"].includes(status)) {
+      return res.status(400).json({message:"Action invalide."});
+    }
+    const client = await pool.connect().catch(() => null);
+    if (!client) return unavailable(res);
+    try {
+      await client.query("BEGIN");
+      const result = await client.query("SELECT status,lines FROM boutique_requests WHERE reference=$1 FOR UPDATE",[reference]);
+      const order = result.rows[0];
+      if (!order || (order.status !== "received" && order.status !== status)) {
+        await client.query("ROLLBACK");
+        return res.status(order ? 409 : 404).json({message:order ? "La commande a déjà été traitée." : "Commande introuvable."});
+      }
+      if (order.status === "received") {
+        if (status === "cancelled") {
+          const lines = order.lines as {sku:string;quantity:number}[];
+          await client.query("SELECT sku FROM boutique_stock WHERE sku=ANY($1::text[]) ORDER BY sku FOR UPDATE",[lines.map(row=>row.sku)]);
+          for (const row of lines) {
+            const stock = await client.query("UPDATE boutique_stock SET remaining=remaining+$1 WHERE sku=$2",[row.quantity,row.sku]);
+            if (stock.rowCount !== 1) throw new Error("Stock manquant");
+          }
+        }
+        await client.query("UPDATE boutique_requests SET status=$1 WHERE reference=$2",[status,reference]);
+      }
+      await client.query("COMMIT");
+      return res.json({status});
+    } catch { await client.query("ROLLBACK").catch(()=>{}); return unavailable(res); }
+    finally { client.release(); }
   });
 
   app.get("/api/admin/boutique/stock", requireAdmin, async (_req,res) => {
