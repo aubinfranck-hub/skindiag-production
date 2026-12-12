@@ -45,7 +45,7 @@ const starter: Entry[] = [
     "brand": "Medicube",
     "base": 8000,
     "remaining": 0,
-    "photoUrl": "",
+    "photoUrl": "https://cdn.shopify.com/s/files/1/0156/3905/2336/files/2_a4b15043-9879-4c97-9d2f-d116fa8f59ad.jpg?v=1766563591&width=600",
     "details": "Crème-gel hydratante pour un fini lumineux.",
     "usage": "Appliquer selon les indications du pot.",
     "youtubeId": "",
