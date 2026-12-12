@@ -1,0 +1,92 @@
+import { useEffect, useState, type FormEvent } from "react";
+
+type Product = {sku:string;name:string;brand:string;price:number;remaining:number;photoUrl:string;youtubeId:string;details:string;usage:string};
+const money = (n:number) => new Intl.NumberFormat("fr-CI").format(n)+" F CFA";
+export default function StockBoutique() {
+ const [products,setProducts]=useState<Product[]>([]);
+ const [whatsapp,setWhatsApp]=useState("");
+ const [enabled,setEnabled]=useState(false);
+ const [query,setQuery]=useState("");
+ const [selection,setSelection]=useState<Record<string,number>>({});
+ const [status,setStatus]=useState("Chargement du catalogue…");
+ const [result,setResult]=useState<{reference:string;subtotal:number;summary:string}>();
+ const [pending,setPending]=useState(false);
+ const [key,setKey]=useState("");
+ const [video,setVideo]=useState("");
+ const [locked,setLocked]=useState(false);
+ async function load() {
+   try { const res=await fetch("/api/boutique/catalogue"); if(!res.ok) throw new Error();
+     const data=await res.json(); setProducts(data.products); setWhatsApp(data.whatsapp||""); setEnabled(data.checkoutEnabled===true); setStatus("");
+   } catch { setStatus("Le catalogue ne répond pas. Réessayez dans un instant."); }
+ }
+ useEffect(()=>{void load();},[]);
+ const items=products.flatMap(p=>selection[p.sku]>0?[{sku:p.sku,quantity:selection[p.sku],p}]:[]);
+ const subtotal=items.reduce((s,item)=>s+item.quantity*item.p.price,0);
+ function change(p:Product,delta:number) {
+   setSelection({...selection,[p.sku]:Math.min(10,p.remaining,Math.max(0,(selection[p.sku]||0)+delta))}); setKey("");
+ }
+ async function submit(e:FormEvent<HTMLFormElement>) {
+   e.preventDefault(); if(pending || !items.length || !enabled || result) return;
+   const requestKey=key||crypto.randomUUID(); setKey(requestKey); setPending(true); setLocked(true); setStatus("");
+   const form = new FormData(e.currentTarget);
+   try {
+     const res=await fetch("/api/boutique/order",{method:"POST",headers:{"Content-Type":"application/json"},
+       body:JSON.stringify({requestKey, name:form.get("name"), phone:form.get("phone"), commune:form.get("commune"),items:items.map(({sku,quantity})=>({sku,quantity}))})});
+     const data=await res.json();
+     if(!res.ok){ if(res.status<500) {setLocked(false);setKey("");} throw new Error(data.message||"Commande non confirmée. Réessayez sans modifier le panier."); }
+     if(!data.reference) throw new Error("Commande non confirmée. Réessayez sans modifier le panier.");
+     setResult({reference:data.reference,subtotal:data.subtotal,summary:items.map(i=>i.quantity+" × "+i.p.name).join("\n")}); setSelection({});
+   } catch (err) {setStatus(err instanceof Error ? err.message : "Commande non confirmée. Réessayez.");}
+   finally{setPending(false);}
+ }
+ const shown=products.filter(p=> (p.name+" "+p.brand).toLowerCase().includes(query.trim().toLowerCase()));
+ return <main className="min-h-screen bg-[#faf5f3] text-[#291822]">
+   <header className="bg-[#2b1025] text-white"><div className="mx-auto max-w-6xl px-5 py-9">
+     <p className="text-sm font-semibold tracking-widest text-pink-200">SKINDIAG BOUTIQUE · ABIDJAN</p>
+     <h1 className="mt-3 text-4xl font-bold">Les soins, bien choisis.</h1>
+     <p className="mt-3 max-w-lg text-pink-100">Découvrez chaque soin, comparez les formats, et préparez votre commande en quelques clics.</p>
+     <a href="#panier" className="mt-5 inline-block rounded-full bg-white px-5 py-2 font-semibold text-[#2b1025]">Voir mon panier</a>
+   </div></header>
+   <div className="mx-auto max-w-6xl space-y-7 px-5 py-6">
+     <label className="block font-medium">Rechercher un produit ou une marque
+       <input className="mt-2 w-full rounded-xl border bg-white px-4 py-3" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Ex. Anua, Celimax, Medicube" />
+     </label>
+     <p role="status">{status}</p>
+     {!status && !shown.length && <p>Aucun produit affiché pour le moment.</p>}
+     <section aria-label="Produits" className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+     {shown.map(p=><article key={p.sku} className="overflow-hidden rounded-2xl border border-pink-100 bg-white shadow-sm">
+       {p.photoUrl && /^https:\/\/|^\/boutique\//.test(p.photoUrl) && <img loading="lazy" className="aspect-square w-full object-contain p-4" src={p.photoUrl} alt={p.name}/>}
+       <div className="space-y-3 p-5"><p className="text-xs font-semibold uppercase tracking-wider text-[#85154d]">{p.brand}</p>
+         <h2 className="text-xl font-bold">{p.name}</h2><p className="text-lg font-semibold">{money(p.price)}</p>
+         <details><summary className="cursor-pointer font-semibold">À quoi sert ce soin ?</summary>
+           <p className="mt-2">{p.details || "Fiche détaillée à venir."}</p>
+           {p.usage && <p className="mt-2"><strong>Utilisation :</strong> {p.usage}</p>}
+         </details>
+         {/^[\w-]{11}$/.test(p.youtubeId) && <div>
+           {video===p.sku ? <><iframe className="aspect-video w-full rounded-lg" title={"Vidéo : "+p.name} src={"https://www.youtube-nocookie.com/embed/"+p.youtubeId} allowFullScreen/>
+             <a className="underline" href={"https://www.youtube.com/watch?v="+p.youtubeId} target="_blank" rel="noopener noreferrer">Voir sur YouTube</a></> :
+             <button type="button" className="underline" onClick={()=>setVideo(p.sku)}>Voir la vidéo</button>}
+         </div>}
+         <button type="button" disabled={!enabled || !p.remaining || !!result || locked || (selection[p.sku]||0)>=Math.min(p.remaining,10)}
+           onClick={()=>change(p,1)} className="w-full rounded-xl bg-[#85154d] px-4 py-3 font-semibold text-white disabled:opacity-50">
+           {!p.remaining ? "Épuisé" : "Ajouter au panier"+(selection[p.sku]?" ("+selection[p.sku]+")":"")}
+         </button>
+       </div></article>)}
+     </section>
+     <section id="panier" className="space-y-4 rounded-2xl border border-pink-100 bg-white p-5">
+       <h2 className="text-2xl font-bold">Mon panier</h2>
+       {result ? <div role="status" className="space-y-3">
+         <p><strong>Commande enregistrée : {result.reference}</strong></p><p>Produits : {money(result.subtotal)}. Livraison et règlement à confirmer.</p>
+         {whatsapp && <a className="inline-block rounded-xl bg-green-800 px-4 py-3 font-semibold text-white" target="_blank" rel="noopener noreferrer"
+           href={"https://wa.me/"+whatsapp+"?text="+encodeURIComponent("Bonjour SkinDiag Boutique, j’ai passé la commande "+result.reference+" :\n"+result.summary+"\nTotal produits : "+money(result.subtotal)+". Pouvez-vous confirmer la livraison ?")}>Envoyer le récapitulatif sur WhatsApp</a>}
+       </div> : items.length ? <>
+         <ul className="space-y-2">{items.map(({sku,p,quantity})=><li key={sku} className="flex flex-wrap justify-between gap-2"><span>{p.name} × {quantity}</span><button disabled={locked} onClick={()=>change(p,-1)} className="underline">Retirer une unité</button></li>)}</ul>
+         <p><strong>Produits : {money(subtotal)}</strong> · Livraison à confirmer.</p>
+         <form onSubmit={submit} className="grid gap-3 sm:grid-cols-3">{[["name","Nom"],["phone","Téléphone"],["commune","Commune"]].map(([n,label])=><label key={n} className="grid gap-1">{label}
+           <input name={n} required maxLength={n==="phone"?24:80} inputMode={n==="phone"?"tel":"text"} readOnly={locked} className="rounded-xl border px-3 py-2"/>
+         </label>)}<button disabled={pending || !enabled} className="rounded-xl bg-[#85154d] px-4 py-3 font-semibold text-white disabled:opacity-60 sm:col-span-3">{pending?"Enregistrement…":"Enregistrer ma commande"}</button></form>
+       </> : <p>Ajoutez un produit pour commander.</p>}
+     </section>
+   </div>
+ </main>;
+}
