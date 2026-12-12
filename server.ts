@@ -16,7 +16,7 @@ app.set("trust proxy", 1);
 const pool = process.env.DATABASE_URL
   ? new pg.Pool({
       connectionString: process.env.DATABASE_URL,
-      ssl: { rejectUnauthorized: false },
+      ssl: process.env.DATABASE_SSL === "disable" ? false : { rejectUnauthorized: false },
       max: 5,
       // Sans ces délais, une base endormie (plan gratuit) peut faire attendre indéfiniment
       // toute requête — y compris le chargement des comptes au démarrage, ce qui bloquerait
