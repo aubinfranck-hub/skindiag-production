@@ -8,6 +8,8 @@ export default function StockBoutique() {
  const [enabled,setEnabled]=useState(false);
  const [offer,setOffer]=useState<{expiresAt:number;expired:boolean}|null>(null);
  const [seconds,setSeconds]=useState(0);
+ const [welcome,setWelcome]=useState(false);
+ const welcomed=useRef(false);
  const [query,setQuery]=useState("");
  const [selection,setSelection]=useState<Record<string,number>>({});
  const [status,setStatus]=useState("Chargement du catalogue…");
@@ -36,6 +38,17 @@ export default function StockBoutique() {
    const refresh=window.setTimeout(()=>{void load();},Math.max(0,offer.expiresAt-Date.now())+200);
    return ()=>{window.clearInterval(tick);window.clearTimeout(refresh);};
  },[offer]);
+ useEffect(()=>{
+   if(!offer||offer.expired){setWelcome(false);return;}
+   const id=String(offer.expiresAt), key="skindiag-boutique-welcome-v1";
+   const notification=window.setTimeout(()=>{
+     if(welcomed.current||Date.now()>=offer.expiresAt)return;
+     try{if(localStorage.getItem(key)===id)return;localStorage.setItem(key,id);}catch{}
+     welcomed.current=true;
+     setWelcome(true);
+   },30000);
+   return ()=>window.clearTimeout(notification);
+ },[offer?.expiresAt,offer?.expired]);
  const countdown=[Math.floor(seconds/3600),Math.floor(seconds%3600/60),seconds%60].map(i=>String(i).padStart(2,"0")).join(":");
  const items=products.flatMap(p=>selection[p.sku]>0?[{sku:p.sku,quantity:selection[p.sku],p}]:[]);
  const subtotal=items.reduce((s,item)=>s+item.quantity*item.p.price,0);
@@ -115,5 +128,10 @@ export default function StockBoutique() {
        </> : <p>Ajoutez un produit pour commander.</p>}
      </section>
    </div>
+   {welcome && <aside aria-label="Remise de bienvenue" className="fixed bottom-4 right-3 z-30 w-[calc(100%-1.5rem)] max-w-sm rounded-2xl border-2 border-pink-300 bg-[#2b1025] p-5 text-white shadow-xl">
+     <button aria-label="Fermer la notification" type="button" className="absolute right-3 top-2 rounded-full px-3 py-1" onClick={()=>setWelcome(false)}>✕</button>
+     <div role="status"><strong className="text-xl">Félicitations !</strong><p className="pr-3">Vous avez droit à <strong>2 500 F CFA de remise par produit</strong> pendant 24 h.</p></div>
+     <a href="#panier" onClick={()=>setWelcome(false)} className="mt-3 inline-block rounded-full bg-white px-4 py-2 font-semibold text-[#2b1025]">Voir mon panier</a>
+   </aside>}
  </main>;
 }
