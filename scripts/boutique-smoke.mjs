@@ -26,6 +26,7 @@ try{
  browserCookie=response.headers.get("set-cookie").split(";")[0];
  const catalog=await response.json();
  assert.equal(catalog.offer.expired,false);
+ assert.deepEqual(catalog.delivery,{zone:"Abidjan",fee:1000});
  assert.equal(catalog.offer.active,false);
  assert.equal(catalog.products[0].price,13500);
  assert.equal(catalog.offer.expiresAt-catalog.offer.startsAt,86400000-30000);
@@ -35,7 +36,7 @@ try{
  const other=await get("/api/boutique/catalogue");
  assert.notEqual(other.headers.get("set-cookie").split(";")[0],browserCookie);
  const signed=(stamp)=>"skindiag_offer="+stamp+"."+createHmac("sha256",fixtureSecret).update("skin-boutique-v1:"+stamp).digest("hex");
- const beforeUnlock=await post({expectedSubtotal:11000,name:"Client CI",phone:"0700000000",commune:"Test",items:[{sku:"test-ci",quantity:1}],requestKey:randomUUID()});
+ const beforeUnlock=await post({expectedSubtotal:11000,expectedTotal:12000,deliveryAbidjan:true,name:"Client CI",phone:"0700000000",commune:"Test",items:[{sku:"test-ci",quantity:1}],requestKey:randomUUID()});
  assert.equal(beforeUnlock.status,409);
  assert.equal((await beforeUnlock.json()).code,"PRICE_REVIEW_REQUIRED");
  assert.equal((await db.query("SELECT remaining FROM boutique_stock WHERE sku='test-ci'")).rows[0].remaining,1);
@@ -46,12 +47,14 @@ try{
  assert.equal(catalog.whatsapp,"2250700000000");
  assert.match(await (await get("/boutique")).text(),/id="root"/);
  assert.equal(catalog.checkoutEnabled,true);
- const input={expectedSubtotal:11000,name:"Client CI",phone:"0700000000",commune:"Test",items:[{sku:"test-ci",quantity:1,price:1}],requestKey:randomUUID()};
+ const input={expectedSubtotal:11000,expectedTotal:12000,deliveryAbidjan:true,name:"Client CI",phone:"0700000000",commune:"Test",items:[{sku:"test-ci",quantity:1,price:1}],requestKey:randomUUID()};
  const first=await post(input);
  assert.equal(first.status,201);
  const body=await first.json();
  assert.match(body.reference,/^SK-[0-9A-F]{12}$/);
  assert.equal(body.subtotal,11000);
+ assert.equal(body.deliveryFee,1000);
+ assert.equal(body.total,12000);
  assert.deepEqual(await (await post(input)).json(),body);
  assert.equal((await post({...input,requestKey:randomUUID()})).status,409);
  assert.equal((await get("/api/admin/boutique/orders")).status,401);
@@ -85,9 +88,12 @@ try{
  assert.equal(badPrice.status,409);
  assert.equal((await badPrice.json()).code,"PRICE_REVIEW_REQUIRED");
  assert.equal((await db.query("SELECT remaining FROM boutique_stock WHERE sku='test-ci'")).rows[0].remaining,1);
- const normalOrder=await post({...input,requestKey:newKey,expectedSubtotal:13500},expiredCookie);
+ const normalOrder=await post({...input,requestKey:newKey,expectedSubtotal:13500,expectedTotal:14500},expiredCookie);
  assert.equal(normalOrder.status,201);
- assert.equal((await normalOrder.json()).subtotal,13500);
+ const normalResult=await normalOrder.json();
+ assert.equal(normalResult.subtotal,13500);
+ assert.equal(normalResult.deliveryFee,1000);
+ assert.equal(normalResult.total,14500);
  const blocked=spawn(process.execPath,["dist-server/server.cjs"],{env:{...env,PORT:"3812",BOUTIQUE_WHATSAPP:"invalid"},stdio:"inherit"});
  try {
    let response;

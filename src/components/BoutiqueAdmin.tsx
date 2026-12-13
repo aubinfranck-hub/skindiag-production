@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 
 type Entry={sku:string;name:string;brand:string;base:number;remaining:number;photoUrl:string;youtubeId:string;details:string;usage:string;active:boolean};
-type Order={status:"received"|"confirmed"|"cancelled";reference:string;name:string;phone:string;commune:string;products_fcfa:number;lines:{name:string;quantity:number}[]};
+type Order={status:"received"|"confirmed"|"cancelled";reference:string;name:string;phone:string;commune:string;products_fcfa:number;delivery_fcfa:number|null;lines:{name:string;quantity:number}[]};
 const starter: Entry[] = [
   {
     "sku": "anua-niacinamide-txa-30",
@@ -149,6 +149,7 @@ export default function BoutiqueAdmin({token}:{token:string}) {
    <button type="button" onClick={()=>void load()} className="underline">Actualiser</button>
    <ul className="space-y-2">{orders.map(o=><li key={o.reference} className="rounded-lg border p-2">
      <strong>{o.reference} · {o.products_fcfa.toLocaleString("fr-CI")} F CFA</strong>
+     {o.delivery_fcfa!==null && <p>Livraison Abidjan : {o.delivery_fcfa.toLocaleString("fr-CI")} F CFA · <strong>Total : {(o.products_fcfa+o.delivery_fcfa).toLocaleString("fr-CI")} F CFA</strong></p>}
      <p>{o.name} · {o.phone} · {o.commune}</p><p>{o.lines.map(i=>i.quantity+" × "+i.name).join(", ")}</p>
      <p>{o.status==="confirmed"?"Reçue sur WhatsApp":o.status==="cancelled"?"Annulée, stock rétabli":"Réservation en attente de confirmation WhatsApp"}</p>
      {o.status==="received" && <div className="flex flex-wrap gap-4 py-2">

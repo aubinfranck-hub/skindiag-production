@@ -18,6 +18,7 @@ export async function initBoutique(pool: Pool) {
       lines jsonb NOT NULL, products_fcfa integer NOT NULL, status text NOT NULL DEFAULT 'received', created_at timestamptz NOT NULL DEFAULT now()
     );
     ALTER TABLE boutique_requests ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'received';
+    ALTER TABLE boutique_requests ADD COLUMN IF NOT EXISTS delivery_fcfa integer CHECK (delivery_fcfa >= 0);
   `);
 }
 
@@ -25,6 +26,7 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
   const whatsapp = /^2250[157]\d{8}$/.test(process.env.BOUTIQUE_WHATSAPP ?? "") ? process.env.BOUTIQUE_WHATSAPP! : null;
   const enabled = () => process.env.BOUTIQUE_CHECKOUT_ENABLED === "true" && whatsapp !== null;
   const secret = process.env.BOUTIQUE_PROMO_SECRET ?? "";
+  const deliveryFee = 1000;
   const offerConfigured = secret.length >= 32;
   const duration = 24 * 60 * 60 * 1000;
   const increase = 2500;
@@ -57,12 +59,13 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
       const now = Date.now();
       const offer = start === null ? null : {startsAt:start+activationDelay,expiresAt:start+duration,active:isOfferActive(start,now),expired:now>=start+duration,serverNow:now};
       const products = offer === null ? result.rows : result.rows.map(row=>({...row,price:row.price+(offer.active?0:increase)}));
-      res.set("Cache-Control","private, no-store").json({ products, checkoutEnabled: enabled(), whatsapp: enabled() ? whatsapp : null, offer });
+      res.set("Cache-Control","private, no-store").json({ products, checkoutEnabled: enabled(), whatsapp: enabled() ? whatsapp : null, offer, delivery: { zone: "Abidjan", fee: deliveryFee } });
     } catch { return unavailable(res); }
   });
   app.post("/api/boutique/order", rateLimit({ windowMs:60000, limit:8, standardHeaders:true, legacyHeaders:false }), async (req, res) => {
     if (!pool || !enabled()) return unavailable(res);
     const body = req.body ?? {};
+    if (body.deliveryAbidjan !== true) return res.status(400).json({message:"La livraison en ligne est disponible à Abidjan uniquement."});
     const name = clean(body.name, 80), commune = clean(body.commune, 80);
     const phone = clean(body.phone, 24).replace(/[ .()-]/g,"").replace(/^(?:\+|00)?225(?=\d{10}$)/,"");
     const key = clean(body.requestKey, 36);
@@ -83,13 +86,14 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",[key]);
-      const existing = await client.query("SELECT reference,products_fcfa,status FROM boutique_requests WHERE request_key=$1",[key]);
+      const existing = await client.query("SELECT reference,products_fcfa,delivery_fcfa,status FROM boutique_requests WHERE request_key=$1",[key]);
       if (existing.rows[0]) {
         await client.query("COMMIT");
         if (existing.rows[0].status === "cancelled") {
           return res.status(409).json({message:"Cette réservation a été annulée. Actualisez le catalogue pour recommander."});
         }
-        return res.json({ reference: existing.rows[0].reference, subtotal: existing.rows[0].products_fcfa });
+        const previous = existing.rows[0];
+        return res.json({ reference: previous.reference, subtotal: previous.products_fcfa, deliveryFee: previous.delivery_fcfa, total: previous.delivery_fcfa === null ? null : previous.products_fcfa+previous.delivery_fcfa });
       }
       const stock = await client.query("SELECT sku,name,base_fcfa,remaining FROM boutique_stock WHERE active AND sku=ANY($1::text[]) ORDER BY sku FOR UPDATE",[[...lines.keys()]]);
       if (stock.rowCount !== lines.size || stock.rows.some(row => row.remaining < lines.get(row.sku)!)) {
@@ -104,23 +108,24 @@ export function registerBoutique(app: Express, pool: Pool | null, requireAdmin: 
       const surcharge = start !== null && !isOfferActive(start) ? increase : 0;
       const snapshot = stock.rows.map(row=>({sku:row.sku,name:row.name,quantity:lines.get(row.sku)!,unitPrice:row.base_fcfa+4000+surcharge}));
       const subtotal = snapshot.reduce((total,row)=>total+row.quantity*row.unitPrice,0);
-      if (offerConfigured && body.expectedSubtotal !== subtotal) {
+      const total = subtotal+deliveryFee;
+      if (body.expectedTotal !== total || (offerConfigured && body.expectedSubtotal !== subtotal)) {
         await client.query("ROLLBACK");
         return res.status(409).json({code:"PRICE_REVIEW_REQUIRED",message:"Le prix a changé. Vérifiez le nouveau total puis validez à nouveau."});
       }
       const reference = "SK-"+randomBytes(6).toString("hex").toUpperCase();
       for (const row of snapshot) await client.query("UPDATE boutique_stock SET remaining=remaining-$1 WHERE sku=$2",[row.quantity,row.sku]);
-      await client.query("INSERT INTO boutique_requests (reference,request_key,name,phone,commune,lines,products_fcfa) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-        [reference,key,name,phone,commune,JSON.stringify(snapshot),subtotal]);
+      await client.query("INSERT INTO boutique_requests (reference,request_key,name,phone,commune,lines,products_fcfa,delivery_fcfa) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+        [reference,key,name,phone,commune,JSON.stringify(snapshot),subtotal,deliveryFee]);
       await client.query("COMMIT");
-      return res.status(201).json({reference,subtotal});
+      return res.status(201).json({reference,subtotal,deliveryFee,total});
     } catch { await client.query("ROLLBACK").catch(()=>{}); return unavailable(res); }
     finally { client.release(); }
   });
   app.get("/api/admin/boutique/orders", requireAdmin, async (_req, res) => {
     if (!pool) return unavailable(res);
     try {
-      const { rows } = await pool.query("SELECT reference,name,phone,commune,lines,products_fcfa,status,created_at FROM boutique_requests ORDER BY created_at DESC LIMIT 100");
+      const { rows } = await pool.query("SELECT reference,name,phone,commune,lines,products_fcfa,delivery_fcfa,status,created_at FROM boutique_requests ORDER BY created_at DESC LIMIT 100");
       return res.set("Cache-Control","no-store").json({orders:rows});
     } catch { return unavailable(res); }
   });

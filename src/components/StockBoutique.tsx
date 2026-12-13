@@ -6,6 +6,7 @@ export default function StockBoutique() {
  const [products,setProducts]=useState<Product[]>([]);
  const [whatsapp,setWhatsApp]=useState("");
  const [enabled,setEnabled]=useState(false);
+ const [deliveryFee,setDeliveryFee]=useState(1000);
  const [offer,setOffer]=useState<{startsAt:number;expiresAt:number;active:boolean;expired:boolean;serverNow:number}|null>(null);
  const [seconds,setSeconds]=useState(0);
  const [welcome,setWelcome]=useState(false);
@@ -13,7 +14,7 @@ export default function StockBoutique() {
  const [query,setQuery]=useState("");
  const [selection,setSelection]=useState<Record<string,number>>({});
  const [status,setStatus]=useState("Chargement du catalogue…");
- const [result,setResult]=useState<{reference:string;subtotal:number;summary:string}>();
+ const [result,setResult]=useState<{reference:string;subtotal:number;deliveryFee:number|null;total:number|null;summary:string}>();
  const [pending,setPending]=useState(false);
  const [key,setKey]=useState("");
  const [video,setVideo]=useState("");
@@ -26,7 +27,7 @@ export default function StockBoutique() {
  const [locked,setLocked]=useState(false);
  async function load() {
    try { const res=await fetch("/api/boutique/catalogue"); if(!res.ok) throw new Error();
-     const data=await res.json(); setProducts(data.products); setWhatsApp(data.whatsapp||""); setEnabled(data.checkoutEnabled===true); setOffer(data.offer??null); setStatus("");
+     const data=await res.json(); setProducts(data.products); setWhatsApp(data.whatsapp||""); setEnabled(data.checkoutEnabled===true); setOffer(data.offer??null); setDeliveryFee(data.delivery.fee); setStatus("");
    } catch { setStatus("Le catalogue ne répond pas. Réessayez dans un instant."); }
  }
  useEffect(()=>{void load();},[]);
@@ -62,11 +63,11 @@ export default function StockBoutique() {
    const form = new FormData(e.currentTarget);
    try {
      const res=await fetch("/api/boutique/order",{method:"POST",headers:{"Content-Type":"application/json"},
-       body:JSON.stringify({requestKey, expectedSubtotal:subtotal, name:form.get("name"), phone:form.get("phone"), commune:form.get("commune"),items:items.map(({sku,quantity})=>({sku,quantity}))})});
+       body:JSON.stringify({requestKey, expectedSubtotal:subtotal, expectedTotal:subtotal+deliveryFee, deliveryAbidjan:form.get("deliveryAbidjan")==="on", name:form.get("name"), phone:form.get("phone"), commune:form.get("commune"),items:items.map(({sku,quantity})=>({sku,quantity}))})});
      const data=await res.json();
      if(!res.ok){ if(res.status<500) {setLocked(false);setKey("");} if(data.code==="PRICE_REVIEW_REQUIRED") await load(); throw new Error(data.message||"Commande non confirmée. Réessayez sans modifier le panier."); }
      if(!data.reference) throw new Error("Commande non confirmée. Réessayez sans modifier le panier.");
-     setResult({reference:data.reference,subtotal:data.subtotal,summary:items.map(i=>i.quantity+" × "+i.p.name).join("\n")}); setSelection({});
+     setResult({reference:data.reference,subtotal:data.subtotal,deliveryFee:data.deliveryFee,total:data.total,summary:items.map(i=>i.quantity+" × "+i.p.name).join("\n")}); setSelection({});
    } catch (err) {setStatus(err instanceof Error ? err.message : "Commande non confirmée. Réessayez.");}
    finally{setPending(false);}
  }
@@ -113,15 +114,15 @@ export default function StockBoutique() {
        <h2 className="text-2xl font-bold">Mon panier</h2>
        {!enabled && !result && <p>Les commandes ne sont pas ouvertes pour le moment.</p>}
        {result ? <div role="status" className="space-y-3">
-         <p><strong>Réservation enregistrée : {result.reference}</strong></p><p>Le vendeur n’a pas encore reçu ton message. Ouvre WhatsApp puis appuie sur <strong>Envoyer</strong> pour lui transmettre la commande.</p><p>Produits : {money(result.subtotal)}. Livraison et règlement à confirmer avec le vendeur.</p>
+         <p><strong>Réservation enregistrée : {result.reference}</strong></p><p>Le vendeur n’a pas encore reçu ton message. Ouvre WhatsApp puis appuie sur <strong>Envoyer</strong> pour lui transmettre la commande.</p><p>Produits : {money(result.subtotal)}.</p>{result.total!==null && result.deliveryFee!==null && <p>Livraison Abidjan : {money(result.deliveryFee)} · <strong>Total : {money(result.total)}</strong></p>}<p>Horaire de livraison et règlement à convenir avec le vendeur.</p>
          {whatsapp && <a className="inline-block rounded-xl bg-green-800 px-4 py-3 font-semibold text-white" target="_blank" rel="noopener noreferrer"
-           href={"https://wa.me/"+whatsapp+"?text="+encodeURIComponent("Bonjour SkinDiag Boutique, j’ai passé la commande "+result.reference+" :\n"+result.summary+"\nTotal produits : "+money(result.subtotal)+". Pouvez-vous confirmer la livraison ?")}>Ouvrir WhatsApp avec ma commande</a>}
+           href={"https://wa.me/"+whatsapp+"?text="+encodeURIComponent("Bonjour SkinDiag Boutique, j’ai passé la commande "+result.reference+" :\n"+result.summary+"\nProduits : "+money(result.subtotal)+(result.total!==null && result.deliveryFee!==null?"\nLivraison Abidjan : "+money(result.deliveryFee)+"\nTotal : "+money(result.total):"")+"\nPouvez-vous confirmer le créneau de livraison ?")}>Ouvrir WhatsApp avec ma commande</a>}
        </div> : items.length ? <>
          <ul className="space-y-2">{items.map(({sku,p,quantity})=><li key={sku} className="flex flex-wrap justify-between gap-2"><span>{p.name} × {quantity}</span><button disabled={locked} onClick={()=>change(p,-1)} className="underline">Retirer une unité</button></li>)}</ul>
-         <p><strong>Produits : {money(subtotal)}</strong> · Livraison à confirmer.</p>
+         <div className="space-y-1"><p>Produits : {money(subtotal)}</p><p>Livraison à Abidjan : {money(deliveryFee)}</p><p><strong>Total : {money(subtotal+deliveryFee)}</strong></p><p className="text-sm">Hors Abidjan : pas de commande en ligne pour le moment.</p></div>
          <form onSubmit={submit} className="grid gap-3 sm:grid-cols-3">{[["name","Nom"],["phone","Téléphone"],["commune","Commune"]].map(([n,label])=><label key={n} className="grid gap-1">{label}
            <input name={n} required maxLength={n==="phone"?24:80} inputMode={n==="phone"?"tel":"text"} readOnly={locked} className="rounded-xl border px-3 py-2"/>
-         </label>)}<button disabled={pending || !enabled} className="rounded-xl bg-[#85154d] px-4 py-3 font-semibold text-white disabled:opacity-60 sm:col-span-3">{pending?"Enregistrement…":"Enregistrer ma commande"}</button></form>
+         </label>)}<label className="sm:col-span-3"><input type="checkbox" name="deliveryAbidjan" required className="mr-2"/>Je confirme que mon adresse de livraison est à Abidjan.</label><button disabled={pending || !enabled} className="rounded-xl bg-[#85154d] px-4 py-3 font-semibold text-white disabled:opacity-60 sm:col-span-3">{pending?"Enregistrement…":"Enregistrer ma commande"}</button></form>
        </> : <p>Ajoutez un produit pour commander.</p>}
      </section>
    </div>
