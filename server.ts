@@ -5,6 +5,7 @@ import path from "path";
 import crypto from "crypto";
 import { GoogleGenAI, Type } from "@google/genai";
 import rateLimit from "express-rate-limit";
+import { initBoutique, registerBoutique } from "./src/server/boutique";
 import { registerJekoPayments } from "./src/server/jeko.routes";
 
 const app = express();
@@ -15,7 +16,7 @@ app.set("trust proxy", 1);
 const pool = process.env.DATABASE_URL
   ? new pg.Pool({
       connectionString: process.env.DATABASE_URL,
-      ssl: { rejectUnauthorized: false },
+      ssl: process.env.DATABASE_SSL === "disable" ? false : { rejectUnauthorized: false },
       max: 5,
       // Sans ces délais, une base endormie (plan gratuit) peut faire attendre indéfiniment
       // toute requête — y compris le chargement des comptes au démarrage, ce qui bloquerait
@@ -1386,6 +1387,8 @@ registerJekoPayments(app, {
   clearPendingActivation: (phone: string) => { pendingActivations.delete(phone); },
 });
 
+registerBoutique(app, pool, requireAdminAuth);
+
 async function startServer() {
   // process.cwd() plutôt que import.meta.url : le serveur est bundlé en CommonJS
   // (esbuild --format=cjs), où import.meta.url n'est pas disponible.
@@ -1407,6 +1410,7 @@ async function startServer() {
   });
 
   try {
+    if (pool) await initBoutique(pool);
     await initDatabase();
   } catch (err: any) {
     console.error("[DB] Échec du chargement initial:", err.message);

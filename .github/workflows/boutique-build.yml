@@ -1,0 +1,29 @@
+name: Boutique build
+on:
+  push:
+    branches: [feat/boutique-stock-lundi]
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: boutique
+          POSTGRES_PASSWORD: test-ci-only
+          POSTGRES_DB: boutique_ci
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U boutique" --health-interval 5s --health-timeout 5s --health-retries 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Tester catalogue et commandes en base isolée
+        run: SKINDIAG_CI_DB=postgresql://boutique:test-ci-only@127.0.0.1:5432/boutique_ci node scripts/boutique-smoke.mjs

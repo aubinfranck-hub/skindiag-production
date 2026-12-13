@@ -1,3 +1,4 @@
+import BoutiqueAdmin from "./BoutiqueAdmin";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { UserPlus, Users, Check, X, RefreshCw, Truck, Package, Star, MessageCircle, Megaphone, Trash2, ImagePlus } from "lucide-react";
 
@@ -442,6 +443,8 @@ export default function AdminDashboard({ token }: { token: string }) {
   return (
     <div className="animate-fade-in space-y-5">
       <h2 className="text-2xl font-display font-semibold text-[#2b1620] mb-1">Administration</h2>
+
+      <BoutiqueAdmin token={token} />
 
       {/* Vue d'ensemble */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
